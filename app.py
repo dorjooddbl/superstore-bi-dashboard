@@ -47,22 +47,36 @@ def mtime(path: Path) -> float:
 # --------------------------------------------------------------------------- #
 # Sidebar filters
 # --------------------------------------------------------------------------- #
+FILTER_KEYS = ("f_dates", "f_years", "f_Region", "f_Segment", "f_Category")
+
+
+def reset_filters() -> None:
+    for key in FILTER_KEYS:
+        st.session_state.pop(key, None)
+
+
 def sidebar_filters(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     st.sidebar.header("🔎 Шүүлтүүр")
+    st.sidebar.button("↺ Шүүлтүүрийг цэвэрлэх", on_click=reset_filters, width="stretch")
     dmin, dmax = df["Order Date"].min().date(), df["Order Date"].max().date()
-    dates = st.sidebar.date_input("Захиалгын огнооны муж", value=(dmin, dmax), min_value=dmin, max_value=dmax)
+    dates = st.sidebar.date_input("Захиалгын огнооны муж", value=(dmin, dmax), min_value=dmin, max_value=dmax,
+                                  key="f_dates", help="Эхлэх, дуусах хоёр өдрийг дараалан сонгоно.")
     if isinstance(dates, (list, tuple)) and len(dates) == 2:
         start, end = dates
-    else:  # user picked only the first day so far
-        start = end = dates[0] if isinstance(dates, (list, tuple)) and dates else dmin
+    elif isinstance(dates, (list, tuple)) and len(dates) == 1:  # only the first day picked so far
+        start, end = dates[0], dmax
+        st.sidebar.info(f"Дуусах өдрөө сонгоно уу. Одоогоор {start:%Y-%m-%d}-аас хойшхи бүх өгөгдлийг харуулж байна.")
+    else:
+        start, end = dmin, dmax
 
     def multiselect(label: str, col: str):
         if col not in df.columns:
             return None
         options = sorted(df[col].dropna().unique())
-        return st.sidebar.multiselect(label, options, default=options)
+        return st.sidebar.multiselect(label, options, default=options, key=f"f_{col}")
 
-    years = st.sidebar.multiselect("Он", sorted(df["Year"].unique()), default=sorted(df["Year"].unique()))
+    year_options = sorted(df["Year"].unique())
+    years = st.sidebar.multiselect("Он", year_options, default=year_options, key="f_years")
     regions = multiselect("Бүс нутаг", "Region")
     segments = multiselect("Хэрэглэгчийн сегмент", "Segment")
     categories = multiselect("Ангилал", "Category")
@@ -79,7 +93,30 @@ def sidebar_filters(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     st.sidebar.caption(f"Сонгогдсон: **{len(filtered):,}** мөр / нийт {len(df):,}")
     st.sidebar.divider()
     st.sidebar.caption("Эх сурвалж: Superstore (Tableau-ийн жишээ, синтетик өгөгдөл) + Nager.Date API.")
-    return filtered, df_dims, {"start": start, "end": end}
+    info = {"start": start, "end": end, "years": years, "Region": regions, "Segment": segments,
+            "Category": categories, "dims_rows": len(df_dims)}
+    return filtered, df_dims, info
+
+
+def empty_reason(df: pd.DataFrame, info: dict) -> str:
+    """Explain in plain words why the current filter combination returns no rows."""
+    labels = {"Region": "Бүс нутаг", "Segment": "Хэрэглэгчийн сегмент", "Category": "Ангилал"}
+    emptied = [labels[c] for c in labels if info.get(c) is not None and len(info[c]) == 0]
+    if emptied:
+        return f"**{', '.join(emptied)}** шүүлтүүрт нэг ч утга сонгогдоогүй байна."
+    if not info["years"]:
+        return "**Он** шүүлтүүрт нэг ч он сонгогдоогүй байна."
+    start, end = info["start"], info["end"]
+    days = (end - start).days + 1
+    span = f"{start:%Y-%m-%d} – {end:%Y-%m-%d}"
+    outside = [y for y in info["years"] if not (start.year <= y <= end.year)]
+    if len(outside) == len(info["years"]):
+        return f"Огнооны муж ({span}) сонгосон онтой ({', '.join(map(str, info['years']))}) давхцахгүй байна."
+    if info["dims_rows"] > 0:
+        size = "ганцхан өдөр" if days == 1 else f"{days} хоног"
+        return (f"Огнооны муж **{span}** ({size}) байна. Энэ хугацаанд сонгосон бүс, сегмент, ангиллын "
+                "хослолоор захиалга гараагүй. Огнооны мужаа уртасгана уу.")
+    return "Сонгосон бүс, сегмент, ангиллын хослолоор захиалга байхгүй байна."
 
 
 # --------------------------------------------------------------------------- #
@@ -282,13 +319,14 @@ def main() -> None:
         st.error(f"Өгөгдлийн файл олдсонгүй: `{RAW_PATH}`. README-г үзнэ үү.")
         st.stop()
     df, log, encoding, raw_shape, missing_optional, prof = load_data(str(RAW_PATH), mtime(RAW_PATH))
-    filtered, df_dims, _ = sidebar_filters(df)
+    filtered, df_dims, finfo = sidebar_filters(df)
 
     holidays, failed = load_holidays(tuple(sorted(int(y) for y in df["Year"].unique())))
     holiday_effect = metrics.holiday_window_effect(filtered, holidays) if not filtered.empty else None
 
     tabs = st.tabs(["Overview", "Products", "Geography", "Customers", "Methodology"])
-    empty_msg = "Сонгосон шүүлтүүрт тохирох өгөгдөл алга. Шүүлтүүрээ өөрчилнө үү (жишээ нь бүс, ангилал хоосон байна уу?)."
+    empty_msg = ("Сонгосон шүүлтүүрт тохирох өгөгдөл алга. " + empty_reason(df, finfo) +
+                 " Зүүн дээд талын **↺ Шүүлтүүрийг цэвэрлэх** товчоор бүгдийг анхны байдалд нь буцааж болно.")
     data_tabs = [
         lambda: tab_overview(filtered, df_dims, holidays, failed, holiday_effect),
         lambda: tab_products(filtered),
