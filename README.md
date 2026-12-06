@@ -30,7 +30,7 @@ notebooks/eda.ipynb    EDA
 ```
 
 ## Табууд
-Overview · Products · Geography · Customers · Methodology
+Тойм · Бүтээгдэхүүн · Газарзүй · Хэрэглэгч · Баярын нөлөө · Арга зүй
 
 ## Өгөгдөл
 Superstore нь Tableau-ийн **жишээ (синтетик)** өгөгдөл. Дэлгэрэнгүйг `docs/methodology.md`-ээс үзнэ үү.

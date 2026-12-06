@@ -312,9 +312,12 @@ def fmt_money(x: float) -> str:
     return f"{sign}${x:,.0f}"
 
 
-def build_insights(df: pd.DataFrame, holiday_effect: dict | None = None) -> list[str]:
-    """3–5 data-driven statements that change with the sidebar filters."""
-    out: list[str] = []
+def build_insights(df: pd.DataFrame, holiday_effect: dict | None = None) -> list[tuple[str, str]]:
+    """3–5 data-driven statements that change with the sidebar filters.
+
+    Each item is (tone, markdown) with tone in {"good", "bad", "info"}.
+    """
+    out: list[tuple[str, str]] = []
     if df.empty:
         return out
     has_profit = has(df, "Profit")
@@ -323,48 +326,49 @@ def build_insights(df: pd.DataFrame, holiday_effect: dict | None = None) -> list
 
     if has_profit:
         best = cat.sort_values("Profit", ascending=False).iloc[0]
-        out.append(f"**Хамгийн ашигтай ангилал:** {best['Category']} — ашиг {fmt_money(best['Profit'])}, "
-                   f"ашгийн хувь {best['Profit Margin']:.1%}.")
+        out.append(("good", f"**Хамгийн ашигтай ангилал:** {best['Category']} — ашиг {fmt_money(best['Profit'])}, "
+                   f"ашгийн хувь {best['Profit Margin']:.1%}."))
         losers = sub[sub["Profit"] < 0].sort_values("Profit")
         if not losers.empty:
             names = ", ".join(f"{r['Sub-Category']} ({fmt_money(r['Profit'])})" for _, r in losers.head(3).iterrows())
-            out.append(f"**Алдагдалтай дэд ангилал ({len(losers)}):** {names}.")
+            out.append(("bad", f"**Алдагдалтай дэд ангилал ({len(losers)}):** {names}."))
         else:
-            out.append("**Алдагдалтай дэд ангилал алга** — сонгосон хүрээнд бүх дэд ангилал ашигтай.")
+            out.append(("good", "**Алдагдалтай дэд ангилал алга** — сонгосон хүрээнд бүх дэд ангилал ашигтай."))
     else:
         best = cat.iloc[0]
-        out.append(f"**Хамгийн их орлоготой ангилал:** {best['Category']} ({fmt_money(best['Sales'])}).")
+        out.append(("good", f"**Хамгийн их орлоготой ангилал:** {best['Category']} ({fmt_money(best['Sales'])})."))
 
     corr = discount_correlation(df)
     bands = discount_bands(df)
     if corr is not None and bands is not None:
         neg = bands[bands["Profit"] < 0]
         tail = f" Хямдрал {neg.iloc[0]['Discount Band']}-аас эхлэн нийт ашиг сөрөг болж байна." if not neg.empty else ""
-        out.append(f"**Хямдрал ба ашиг:** Pearson r = {corr['pearson_profit']:.2f} "
-                   f"(ашгийн хувьтай r = {corr['pearson_margin']:.2f}).{tail}")
+        out.append(("bad" if tail else "info", f"**Хямдрал ба ашиг:** Pearson r = {corr['pearson_profit']:.2f} "
+                   f"(ашгийн хувьтай r = {corr['pearson_margin']:.2f}).{tail}"))
 
     if "Region" in df.columns and df["Region"].nunique() > 1:
         reg = group_perf(df, "Region")
         key = "Profit Margin" if has_profit else "Sales"
         lo, hi = reg.sort_values(key).iloc[0], reg.sort_values(key).iloc[-1]
         if has_profit:
-            out.append(f"**Бүс нутаг:** {hi['Region']} хамгийн өндөр ({hi[key]:.1%}), "
-                       f"{lo['Region']} хамгийн бага ({lo[key]:.1%}) ашгийн хувьтай.")
+            out.append(("info", f"**Бүс нутаг:** {hi['Region']} хамгийн өндөр ({hi[key]:.1%}), "
+                       f"{lo['Region']} хамгийн бага ({lo[key]:.1%}) ашгийн хувьтай."))
         else:
-            out.append(f"**Бүс нутаг:** {hi['Region']} хамгийн их орлоготой ({fmt_money(hi['Sales'])}).")
+            out.append(("info", f"**Бүс нутаг:** {hi['Region']} хамгийн их орлоготой ({fmt_money(hi['Sales'])})."))
     elif "State" in df.columns and has_profit:
         st_ = state_perf(df).sort_values("Profit")
-        out.append(f"**Хамгийн их алдагдалтай муж:** {st_.iloc[0]['State']} ({fmt_money(st_.iloc[0]['Profit'])}).")
+        out.append(("bad", f"**Хамгийн их алдагдалтай муж:** {st_.iloc[0]['State']} ({fmt_money(st_.iloc[0]['Profit'])})."))
 
     if "Segment" in df.columns and df["Segment"].nunique() > 1:
         seg = group_perf(df, "Segment")
         seg["AOV"] = seg["Sales"] / seg["Orders"]
         top = seg.sort_values("AOV", ascending=False).iloc[0]
-        out.append(f"**Хэрэглэгчийн сегмент:** {top['Segment']} нэг захиалгад хамгийн их зарцуулдаг "
-                   f"(AOV {fmt_money(top['AOV'])}).")
+        out.append(("info", f"**Хэрэглэгчийн сегмент:** {top['Segment']} нэг захиалгад хамгийн их зарцуулдаг "
+                   f"(AOV {fmt_money(top['AOV'])})."))
 
     if holiday_effect is not None and len(out) < 5:
         sig = "статистикийн хувьд ач холбогдолтой" if holiday_effect['p_value'] < 0.05 else "статистикийн ач холбогдолгүй"
-        out.append(f"**Баярын 7 хоног:** өдрийн дундаж орлого энгийн өдрөөс {holiday_effect['lift']:+.1%} "
-                   f"зөрүүтэй ({sig}, p ≈ {holiday_effect['p_value']:.3f}).")
+        tone = "good" if holiday_effect["p_value"] < 0.05 and holiday_effect["lift"] > 0 else "info"
+        out.append((tone, f"**Баярын 7 хоног:** өдрийн дундаж орлого энгийн өдрөөс {holiday_effect['lift']:+.1%} "
+                   f"зөрүүтэй ({sig}, p ≈ {holiday_effect['p_value']:.3f})."))
     return out[:5]
